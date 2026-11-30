@@ -1,9 +1,11 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpClientModule, HttpHeaders, HttpParams } from '@angular/common/http';
-import { Component, ElementRef, HostListener, OnDestroy, OnInit, QueryList, ViewChild, ViewChildren } from '@angular/core';
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, QueryList, ViewChild, ViewChildren, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Subject, debounceTime } from 'rxjs';
 import { SesionServicio } from '../../../../servicios/sesion.servicio';
+import { SelectBonitoDirective } from '../../../../compartido/directivas/select-bonito.directive';
+import { IconoLucideComponent } from '../../../../compartido/icono-lucide/icono-lucide';
 
 interface Producto {
   id: number;
@@ -103,9 +105,10 @@ interface DropdownPosicion {
 @Component({
   selector: 'app-privado-otros-productos-ventas-diarias',
   standalone: true,
-  imports: [CommonModule, FormsModule, HttpClientModule],
+  imports: [CommonModule, FormsModule, HttpClientModule, SelectBonitoDirective, IconoLucideComponent],
   templateUrl: './otros-productos-ventas-diarias.html',
-  styleUrl: './otros-productos-ventas-diarias.css'
+  changeDetection: ChangeDetectionStrategy.Eager,
+  styleUrls: ['./otros-productos-ventas-diarias.css', './otros-productos-ventas-diarias-ajustes.css']
 })
 export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
   @ViewChild('buscadorDropdown') buscadorDropdown?: ElementRef<HTMLInputElement>;
@@ -139,6 +142,7 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
   private readonly panelMaxHeight = 320;
   private readonly panelMinHeight = 150;
   private triggerDropdownActivo: HTMLElement | null = null;
+  private mensajeTimer: ReturnType<typeof setTimeout> | null = null;
   presentacionesHuevo = [
     { id: 'UNIDAD' as PresentacionHuevo, etiqueta: 'Unidad', factor: 1 },
     { id: 'MEDIO_CASILLERO' as PresentacionHuevo, etiqueta: 'Medio casillero', factor: 15 },
@@ -170,6 +174,10 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.desregistrarListenersReubicacion();
+    if (this.mensajeTimer) {
+      clearTimeout(this.mensajeTimer);
+      this.mensajeTimer = null;
+    }
     if (this.relojIntervalId) {
       clearInterval(this.relojIntervalId);
       this.relojIntervalId = null;
@@ -237,6 +245,14 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
 
   get esVendedor(): boolean {
     return this.sesionServicio.usuarioEsRol('vendedor');
+  }
+
+  private notificarError(mensaje: string): void {
+    this.mensajeError = mensaje;
+    if (this.mensajeTimer) clearTimeout(this.mensajeTimer);
+    this.mensajeTimer = setTimeout(() => {
+      if (this.mensajeError === mensaje) this.mensajeError = '';
+    }, 6500);
   }
 
   agregarFila(): void {
@@ -364,7 +380,7 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
   private mostrarAlertaStockAgotado(nombreProducto: string): void {
     const swal = (window as unknown as { Swal?: { fire: (options: Record<string, unknown>) => Promise<{ isConfirmed: boolean }> } }).Swal;
     if (!swal) {
-      window.alert(`Sin stock disponible para ${nombreProducto}.`);
+      this.notificarError(`Sin stock disponible para ${nombreProducto}.`);
       return;
     }
 
@@ -383,7 +399,7 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
   private mostrarAlertaCantidadExcedida(stockDisponible: number): void {
     const swal = (window as unknown as { Swal?: { fire: (options: Record<string, unknown>) => Promise<{ isConfirmed: boolean }> } }).Swal;
     if (!swal) {
-      window.alert(`La cantidad supera el stock disponible (${stockDisponible.toFixed(2)}).`);
+      this.notificarError(`La cantidad supera el stock disponible (${stockDisponible.toFixed(2)}).`);
       return;
     }
 
@@ -487,7 +503,7 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
     }
 
     if (this.cerrado) {
-      window.alert('El dia ya esta cerrado. Debes reabrir el dia para editar.');
+      this.notificarError('El dia ya esta cerrado. Debes reabrir el dia para editar.');
       return;
     }
 
@@ -642,7 +658,7 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
     }
 
     if (!this.tieneLoteRegistrado(producto.id)) {
-      window.alert(`El producto "${producto.nombre}" no tiene lote registrado. Registra un lote antes de vender.`);
+      this.notificarError(`El producto "${producto.nombre}" no tiene lote registrado. Registra un lote antes de vender.`);
       return;
     }
 
@@ -861,7 +877,7 @@ export class PrivadoOtrosProductosVentasDiarias implements OnInit, OnDestroy {
 
     const filasSinLote = this.ventas.filter((fila) => fila.productoId && !this.tieneLoteRegistrado(fila.productoId));
     if (filasSinLote.length > 0) {
-      window.alert('Hay productos sin lote registrado. No se guardo el registro de ventas diarias.');
+      this.notificarError('Hay productos sin lote registrado. No se guardo el registro de ventas diarias.');
       return;
     }
 

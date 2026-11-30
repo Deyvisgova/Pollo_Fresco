@@ -24,8 +24,25 @@ class RouteServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('login', function (Request $request) {
+            $identifier = strtolower(trim((string) $request->input('usuario')));
+            $key = $identifier.'|'.$request->ip();
+
+            return [
+                Limit::perMinute(5)->by($key),
+                Limit::perHour(30)->by($key),
+            ];
+        });
+
         RateLimiter::for('api', function (Request $request) {
-            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
+            $token = (string) $request->bearerToken();
+
+            if ($token !== '') {
+                return Limit::perMinute(300)
+                    ->by('api-token:'.hash('sha256', $token));
+            }
+
+            return Limit::perMinute(120)->by('api-ip:'.$request->ip());
         });
 
         $this->routes(function () {

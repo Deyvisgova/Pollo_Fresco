@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Notifications\RestablecerContrasenaNotificacion;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -163,6 +164,14 @@ class User extends Authenticatable
     }
 
     /**
+     * Enviar el enlace de recuperacion con el formato del sistema.
+     */
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new RestablecerContrasenaNotificacion($token));
+    }
+
+    /**
      * Obtener el ID numérico del rol a partir del nombre proporcionado.
      */
     public static function roleIdFromName(string $role): int
@@ -182,6 +191,11 @@ class User extends Authenticatable
             3 => 'Delivery',
             default => 'Vendedor',
         };
+    }
+
+    public function revokeAccessTokens(): void
+    {
+        $this->tokens()->delete();
     }
 
     private function obtenerRolActivoDesdeToken(): ?int

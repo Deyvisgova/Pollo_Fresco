@@ -1,8 +1,10 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpClientModule, HttpHeaders } from '@angular/common/http';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SesionServicio } from '../../../../servicios/sesion.servicio';
+import { IconoLucideComponent } from '../../../../compartido/icono-lucide/icono-lucide';
+import { FechaCalendarioComponent } from '../../../../compartido/fecha-calendario/fecha-calendario';
 
 interface PagoProveedor {
   pago_id: number;
@@ -13,37 +15,73 @@ interface PagoProveedor {
   estado: string;
   cantidad_entregas: number;
   proveedor_id?: number | null;
-  proveedor?: { nombres: string; apellidos: string | null } | null;
+  proveedor?: { nombres: string; apellidos: string | null; nombre_empresa?: string | null } | null;
   proveedor_pagado: string | null;
   fecha_desde: string | null;
   fecha_hasta: string | null;
   creado_en: string;
 }
 
-interface ProveedorFiltro {
-  proveedor_id: number;
-  nombre: string;
-}
-
 @Component({
   selector: 'app-privado-proveedores-pagos',
   standalone: true,
-  imports: [CommonModule, FormsModule, HttpClientModule],
+  imports: [CommonModule, FormsModule, HttpClientModule, IconoLucideComponent, FechaCalendarioComponent],
   templateUrl: './proveedores-pagos.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './proveedores-pagos.css'
 })
-export class PrivadoProveedoresPagos implements OnInit {
+export class PrivadoProveedoresPagos implements OnInit, OnDestroy {
+  private temporizadorBusqueda: ReturnType<typeof setTimeout> | null = null;
   busqueda = '';
-  filtroProveedorId = '';
-  filtroFecha = '';
+  filtroFechaDesde = '';
+  filtroFechaHasta = '';
+  filtroEstado = '';
   pagos: PagoProveedor[] = [];
-  proveedoresFiltro: ProveedorFiltro[] = [];
   cargando = false;
   error = '';
 
   constructor(private readonly http: HttpClient, private readonly sesionServicio: SesionServicio) {}
 
+  get totalPagado(): number {
+    return this.pagos.reduce((total, pago) => total + Number(pago.total || 0), 0);
+  }
+
+  get pagosCompletos(): number {
+    return this.pagos.filter((pago) => this.estadoEsPagado(pago.estado)).length;
+  }
+
+  get pagosPendientes(): number {
+    return this.pagos.length - this.pagosCompletos;
+  }
+
   ngOnInit(): void {
+    this.cargarPagos();
+  }
+
+  ngOnDestroy(): void {
+    if (this.temporizadorBusqueda) {
+      clearTimeout(this.temporizadorBusqueda);
+    }
+  }
+
+  buscarEnTiempoReal(): void {
+    if (this.temporizadorBusqueda) {
+      clearTimeout(this.temporizadorBusqueda);
+    }
+
+    this.temporizadorBusqueda = setTimeout(() => this.cargarPagos(), 250);
+  }
+
+  limpiarFiltros(): void {
+    if (this.temporizadorBusqueda) {
+      clearTimeout(this.temporizadorBusqueda);
+      this.temporizadorBusqueda = null;
+    }
+
+    this.busqueda = '';
+    this.filtroFechaDesde = '';
+    this.filtroFechaHasta = '';
+    this.filtroEstado = '';
     this.cargarPagos();
   }
 
@@ -56,10 +94,10 @@ export class PrivadoProveedoresPagos implements OnInit {
     this.http.get<PagoProveedor[]>(`/api/pagos-proveedor${params}`, { headers }).subscribe({
       next: (pagos) => {
         this.pagos = pagos;
-        this.actualizarProveedoresFiltro(pagos);
       },
       error: () => {
         this.error = 'No se pudo cargar el historial de pagos.';
+        this.cargando = false;
       },
       complete: () => {
         this.cargando = false;
@@ -81,18 +119,19 @@ export class PrivadoProveedoresPagos implements OnInit {
         URL.revokeObjectURL(url);
       },
       error: () => {
-        this.error = 'No se pudo descargar el ?? de pagos.';
+        this.error = 'No se pudo descargar el PDF de pagos.';
       }
     });
   }
 
   proveedorPagadoTexto(pago: PagoProveedor): string {
-    const desdeCampo = String(pago.proveedor_pagado ?? '').trim();
+    const desdeCampo = String(pago.proveedor_pagado ?? '').trim().replace(/^["']+|["']+$/g, '');
     if (desdeCampo) {
       return desdeCampo;
     }
 
-    const nombreProveedor = `${pago.proveedor?.nombres ?? ''} ${pago.proveedor?.apellidos ?? ''}`.trim();
+    const nombreProveedor = `${pago.proveedor?.nombres ?? ''} ${pago.proveedor?.apellidos ?? ''}`.trim()
+      || String(pago.proveedor?.nombre_empresa ?? '').trim();
     if (nombreProveedor) {
       return nombreProveedor;
     }
@@ -123,25 +162,6 @@ export class PrivadoProveedoresPagos implements OnInit {
     return String(estado ?? '').trim().toUpperCase() === 'PAGADO';
   }
 
-  private actualizarProveedoresFiltro(pagos: PagoProveedor[]): void {
-    const mapa = new Map<number, string>();
-
-    pagos.forEach((pago) => {
-      if (!pago.proveedor_id) {
-        return;
-      }
-
-      const nombre = `${pago.proveedor?.nombres ?? ''} ${pago.proveedor?.apellidos ?? ''}`.trim() || `Proveedor #${pago.proveedor_id}`;
-      if (!mapa.has(pago.proveedor_id)) {
-        mapa.set(pago.proveedor_id, nombre);
-      }
-    });
-
-    this.proveedoresFiltro = Array.from(mapa.entries())
-      .map(([proveedor_id, nombre]) => ({ proveedor_id, nombre }))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre));
-  }
-
   private construirQuery(): string {
     const params = new URLSearchParams();
 
@@ -150,16 +170,20 @@ export class PrivadoProveedoresPagos implements OnInit {
       params.set('search', search);
     }
 
-    if (this.filtroProveedorId) {
-      params.set('proveedor_id', this.filtroProveedorId);
+    if (this.filtroFechaDesde) {
+      params.set('fecha_desde', this.filtroFechaDesde);
     }
 
-    if (this.filtroFecha) {
-      params.set('fecha', this.filtroFecha);
+    if (this.filtroFechaHasta) {
+      params.set('fecha_hasta', this.filtroFechaHasta);
+    }
+
+    if (this.filtroEstado) {
+      params.set('estado', this.filtroEstado);
     }
 
     const query = params.toString();
-    return query ? ` - ${query}` : '';
+    return query ? `?${query}` : '';
   }
 
   private formatearFechaCorta(fecha: string | null): string {

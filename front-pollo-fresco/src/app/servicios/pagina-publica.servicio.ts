@@ -9,13 +9,22 @@ export interface PaginaPublicaContenido {
   banner_nosotros_url: string; banner_productos_url: string; banner_clientes_url: string; banner_contacto_url: string;
   titulo_nosotros: string; descripcion_nosotros: string; mision: string; vision: string; valores: string;
   titulo_productos: string; descripcion_productos: string; titulo_clientes: string; descripcion_clientes: string;
-  productos_destacados: Array<{ nombre: string; descripcion: string; precio: string; imagen_url: string }>;
   testimonios: Array<{ autor: string; texto: string }>;
   titulo_contacto: string; descripcion_contacto: string; descripcion_footer: string;
   direccion: string; horario: string; telefono: string; whatsapp: string; correo: string;
   facebook_url: string; instagram_url: string; tiktok_url: string;
   mostrar_nosotros: boolean; mostrar_contacto: boolean;
+  ofertas?: CmsOfertaPublica[];
+  productos_catalogo?: CmsProductoPublico[];
 }
+
+export interface CmsMultimedia { cms_multimedia_id: number; tipo: 'imagen'|'video'; categoria: string; nombre_original: string; texto_alternativo?: string; url: string; }
+export interface CmsOferta { cms_oferta_id?: number; producto_id?: number|null; titulo: string; descripcion?: string; precio_normal?: number|null; precio_promocional?: number|null; cms_multimedia_id?: number|null; inicia_en?: string|null; finaliza_en?: string|null; activa: boolean; orden?: number; }
+export interface CmsOfertaPublica extends CmsOferta { imagen_url?: string|null; }
+export interface CmsProducto { producto_id: number; nombre: string; activo: boolean|number; grupo_venta: string; }
+export interface CmsProductoPublico { producto_id: number; titulo_publico?: string|null; nombre?: string; descripcion?: string|null; precio_referencia?: number|null; cms_multimedia_id?: number|null; visible: boolean|number; orden?: number; imagen_url?: string|null; }
+export interface CmsVersion { cms_version_id: number; numero: number; publicado_en: string; }
+export interface CmsEstado { borrador: PaginaPublicaContenido; publicado: PaginaPublicaContenido; tiene_cambios: boolean; publicado_en?: string|null; versiones: CmsVersion[]; multimedia: CmsMultimedia[]; ofertas: CmsOferta[]; productos: CmsProducto[]; productos_publicos: CmsProductoPublico[]; }
 
 export const PAGINA_PUBLICA_BASE: PaginaPublicaContenido = {
   titulo_portada: 'Pollo fresco, directo del mercado a tu cocina',
@@ -33,11 +42,6 @@ export const PAGINA_PUBLICA_BASE: PaginaPublicaContenido = {
   valores: 'Honestidad, higiene, puntualidad y compromiso.', direccion: 'Mercado Ayaymama - Pollo Fresco',
   titulo_productos: 'Productos frescos y listos para vender', descripcion_productos: 'Seleccionamos y preparamos cada pedido con cuidado.',
   titulo_clientes: 'Clientes que confian en nosotros', descripcion_clientes: 'Negocios y familias que valoran nuestra calidad.',
-  productos_destacados: [
-    { nombre: 'Pollo entero', descripcion: 'Ideal para asados, guisos y negocios.', precio: 'Desde S/ 12.00', imagen_url: 'assets/images/carusel/carousel-2.svg' },
-    { nombre: 'Pechuga premium', descripcion: 'Corte limpio para porciones saludables.', precio: 'Desde S/ 14.50', imagen_url: 'assets/images/carusel/carousel-1.svg' },
-    { nombre: 'Pierna y muslo', descripcion: 'Jugosos y rendidores.', precio: 'Desde S/ 11.00', imagen_url: 'assets/images/carusel/carousel-3.svg' }
-  ],
   testimonios: [
     { autor: 'Polleria Don Lucho', texto: 'Siempre encuentro productos frescos y el pedido llega puntual.' },
     { autor: 'Restaurante La Parra', texto: 'Buena atencion y precios claros.' },
@@ -54,14 +58,39 @@ export const PAGINA_PUBLICA_BASE: PaginaPublicaContenido = {
 export class PaginaPublicaServicio {
   readonly contenido = signal<PaginaPublicaContenido>(PAGINA_PUBLICA_BASE);
   constructor(private http: HttpClient, private sesion: SesionServicio) { this.cargar(); }
-  cargar(): void { this.http.get<PaginaPublicaContenido>('/api/pagina-publica').subscribe({ next: r => this.contenido.set(r) }); }
-  obtener(): Observable<PaginaPublicaContenido> { return this.http.get<PaginaPublicaContenido>('/api/pagina-publica').pipe(tap(r => this.contenido.set(r))); }
-  guardar(datos: PaginaPublicaContenido): Observable<any> { return this.http.put('/api/pagina-publica', datos, { headers: this.headers() }).pipe(tap(() => this.contenido.set(datos))); }
-  subirImagen(archivo: File, carpeta: 'slider' | 'banners' | 'productos' = 'productos'): Observable<any> {
-    const f = new FormData();
-    f.append('imagen', archivo);
-    f.append('carpeta', carpeta);
-    return this.http.post('/api/pagina-publica/imagen', f, { headers: this.headers() });
+  cargar(): void {
+    this.precargarBanners(PAGINA_PUBLICA_BASE);
+    this.http.get<PaginaPublicaContenido>('/api/pagina-publica').subscribe({
+      next: r => {
+        this.precargarBanners(r).finally(() => this.contenido.set(r));
+      }
+    });
   }
+  obtener(): Observable<PaginaPublicaContenido> { return this.http.get<PaginaPublicaContenido>('/api/pagina-publica').pipe(tap(r => this.contenido.set(r))); }
+  obtenerCms(): Observable<CmsEstado> { return this.http.get<CmsEstado>('/api/cms/pagina-publica', { headers: this.headers() }); }
+  guardarBorrador(datos: PaginaPublicaContenido): Observable<any> { return this.http.put('/api/cms/pagina-publica/borrador', datos, { headers: this.headers() }); }
+  publicar(): Observable<any> { return this.http.post('/api/cms/pagina-publica/publicar', {}, { headers: this.headers() }).pipe(tap(() => this.cargar())); }
+  restaurar(versionId: number): Observable<any> { return this.http.post(`/api/cms/pagina-publica/versiones/${versionId}/restaurar`, {}, { headers: this.headers() }); }
+  subirMultimedia(archivo: File, categoria = 'general', textoAlternativo = ''): Observable<any> { const f = new FormData(); f.append('archivo', archivo); f.append('categoria', categoria); f.append('texto_alternativo', textoAlternativo); return this.http.post('/api/cms/multimedia', f, { headers: this.headers() }); }
+  eliminarMultimedia(id: number): Observable<any> { return this.http.delete(`/api/cms/multimedia/${id}`, { headers: this.headers() }); }
+  guardarOferta(oferta: CmsOferta): Observable<any> { const id = oferta.cms_oferta_id; return id ? this.http.put(`/api/cms/ofertas/${id}`, oferta, { headers: this.headers() }) : this.http.post('/api/cms/ofertas', oferta, { headers: this.headers() }); }
+  eliminarOferta(id: number): Observable<any> { return this.http.delete(`/api/cms/ofertas/${id}`, { headers: this.headers() }); }
+  guardarProductoPublico(productoId: number, datos: CmsProductoPublico): Observable<any> { return this.http.put(`/api/cms/productos/${productoId}`, datos, { headers: this.headers() }); }
   private headers(): HttpHeaders { const t = this.sesion.obtenerToken(); return new HttpHeaders(t ? { Authorization: `Bearer ${t}` } : {}); }
+  private precargarBanners(datos: PaginaPublicaContenido): Promise<unknown[]> {
+    const urls = [
+      datos.banner_nosotros_url,
+      datos.banner_productos_url,
+      datos.banner_clientes_url,
+      datos.banner_contacto_url,
+      ...datos.slides.map(slide => slide.imagen_url),
+    ].filter(Boolean);
+
+    return Promise.allSettled(urls.map(url => new Promise<void>(resolve => {
+      const imagen = new Image();
+      imagen.onload = () => resolve();
+      imagen.onerror = () => resolve();
+      imagen.src = url;
+    })));
+  }
 }

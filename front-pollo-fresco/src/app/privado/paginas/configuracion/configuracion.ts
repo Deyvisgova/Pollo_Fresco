@@ -1,12 +1,9 @@
-import { CommonModule } from '@angular/common';
+
 import { HttpClient, HttpClientModule, HttpHeaders } from '@angular/common/http';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import {
-  ConfiguracionEmpresa,
-  ConfiguracionEmpresaServicio
-} from '../../../servicios/configuracion-empresa.servicio';
 import { SesionServicio } from '../../../servicios/sesion.servicio';
+import { SelectBonitoDirective } from '../../../compartido/directivas/select-bonito.directive';
 
 interface ConfiguracionSunat {
   ambiente: 'beta' | 'produccion';
@@ -31,16 +28,12 @@ interface ConfiguracionSunat {
   selector: 'app-privado-configuracion',
   // Componente para editar la configuracion visual del modulo privado.
   standalone: true,
-  imports: [CommonModule, FormsModule, HttpClientModule],
+  imports: [FormsModule, HttpClientModule, SelectBonitoDirective],
   templateUrl: './configuracion.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './configuracion.css'
 })
 export class PrivadoConfiguracion implements OnInit {
-  configuracion: ConfiguracionEmpresa;
-  mensajeGuardado = '';
-  mensajeError = '';
-  subiendoLogo = false;
-  eliminandoLogo = false;
   guardandoSunat = false;
   subiendoCertificado = false;
   mensajeSunat = '';
@@ -64,16 +57,9 @@ export class PrivadoConfiguracion implements OnInit {
   };
 
   constructor(
-    private readonly configuracionEmpresaServicio: ConfiguracionEmpresaServicio,
     private readonly http: HttpClient,
     private readonly sesionServicio: SesionServicio
-  ) {
-    const configuracionActual = this.configuracionEmpresaServicio.configuracion();
-    this.configuracion = {
-      nombreEmpresa: configuracionActual.nombreEmpresa,
-      logoUrl: configuracionActual.logoUrl
-    };
-  }
+  ) {}
 
   ngOnInit(): void {
     this.cargarSunat();
@@ -149,56 +135,4 @@ export class PrivadoConfiguracion implements OnInit {
     });
   }
 
-  guardarConfiguracion(): void {
-    this.configuracionEmpresaServicio.guardarConfiguracion(this.configuracion);
-    this.mensajeError = '';
-    this.mensajeGuardado = 'Configuracion guardada correctamente.';
-  }
-
-  seleccionarLogo(evento: Event): void {
-    const input = evento.target as HTMLInputElement;
-    const archivo = input.files?.[0];
-
-    if (!archivo) {
-      return;
-    }
-
-    this.subiendoLogo = true;
-    this.mensajeGuardado = '';
-    this.mensajeError = '';
-
-    this.configuracionEmpresaServicio.subirLogo(archivo).subscribe({
-      next: (logoUrl) => {
-        this.configuracion.logoUrl = logoUrl;
-        this.subiendoLogo = false;
-        this.mensajeGuardado = 'Logo cargado correctamente.';
-      },
-      error: () => {
-        this.subiendoLogo = false;
-        this.mensajeError = 'No se pudo subir el logo. Intenta con otro formato de imagen.';
-      }
-    });
-  }
-
-  eliminarLogo(): void {
-    if (!this.configuracion.logoUrl.trim()) {
-      return;
-    }
-
-    this.eliminandoLogo = true;
-    this.mensajeGuardado = '';
-    this.mensajeError = '';
-
-    this.configuracionEmpresaServicio.eliminarLogo().subscribe({
-      next: () => {
-        this.configuracion.logoUrl = '';
-        this.eliminandoLogo = false;
-        this.mensajeGuardado = 'Logo eliminado correctamente.';
-      },
-      error: () => {
-        this.eliminandoLogo = false;
-        this.mensajeError = 'No se pudo eliminar el logo. Intenta nuevamente.';
-      }
-    });
-  }
 }

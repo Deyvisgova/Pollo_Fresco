@@ -28,7 +28,10 @@ class VentaController extends Controller
             'tipo' => ['required', 'string', 'max:20'],
         ]);
 
-        return response()->json($this->correlativos->vistaPrevia((string) $request->query('tipo')));
+        return response()->json(array_merge(
+            $this->correlativos->vistaPrevia((string) $request->query('tipo')),
+            ['fecha_lima' => now('America/Lima')->toDateString()]
+        ));
     }
 
     public function enviarSunat(int $ventaId)
@@ -75,7 +78,7 @@ class VentaController extends Controller
                     'serie' => $correlativo['serie'],
                     'numero' => $correlativo['numero'],
                     'estado_sunat' => 'NO_ENVIADO',
-                    'fecha_emision' => now()->toDateString(),
+                    'fecha_emision' => now('America/Lima')->toDateString(),
                     'moneda' => $referencia->moneda,
                     'forma_pago' => 'Contado',
                     'metodo_pago' => $referencia->metodo_pago,
@@ -155,7 +158,7 @@ class VentaController extends Controller
                     'serie' => $correlativo['serie'],
                     'numero' => $correlativo['numero'],
                     'estado_sunat' => 'NO_ENVIADO',
-                    'fecha_emision' => now()->toDateString(),
+                    'fecha_emision' => now('America/Lima')->toDateString(),
                     'moneda' => $referencia->moneda,
                     'forma_pago' => 'Contado',
                     'metodo_pago' => $referencia->metodo_pago,
@@ -247,12 +250,20 @@ class VentaController extends Controller
         $this->autorizarFacturacion($request);
         $this->asegurarTablasVenta();
 
+        // Un navegador abierto de noche puede calcular mañana usando UTC.
+        // Si ocurre, se corrige al día vigente en Perú antes de validar/guardar.
+        $fechaHoyLima = now('America/Lima')->toDateString();
+        if ((string) $request->input('fecha_emision') > $fechaHoyLima) {
+            $request->merge(['fecha_emision' => $fechaHoyLima]);
+        }
+
         $validator = Validator::make($request->all(), [
             'tipo_comprobante' => ['required', 'string', 'in:factura,boleta,nota-venta'],
             'fecha_emision' => ['required', 'date', 'before_or_equal:today'],
             'moneda' => ['required', 'in:PEN'],
             'forma_pago' => ['required', 'in:Contado'],
             'metodo_pago' => ['required', 'in:efectivo,tarjeta,transferencia,plin,yape,otro'],
+            'referencia_pago' => ['nullable', 'string', 'max:80', 'required_unless:metodo_pago,efectivo'],
             'pedido_id' => ['nullable', 'integer', 'exists:pedidos,pedido_id'],
             'cliente_tipo_documento' => ['nullable', 'in:ruc,dni'],
             'cliente_documento' => ['nullable', 'string', 'max:20'],
@@ -302,9 +313,9 @@ class VentaController extends Controller
 
         $pedidoId = $request->integer('pedido_id') ?: null;
         if ($pedidoId !== null) {
-            if (!in_array($tipoComprobante, ['factura', 'boleta'], true)) {
+            if (!in_array($tipoComprobante, ['factura', 'boleta', 'nota-venta'], true)) {
                 return response()->json([
-                    'message' => 'Desde un pedido pagado solo puedes emitir boleta o factura.',
+                    'message' => 'Desde un pedido pagado solo puedes emitir nota de venta, boleta o factura.',
                 ], 422);
             }
             $pedido = Pedido::with(['detalles', 'pagos'])->find($pedidoId);
@@ -351,6 +362,10 @@ class VentaController extends Controller
 
         DB::beginTransaction();
         try {
+            if ($tipoComprobante === 'nota-venta') {
+                $this->asegurarSerieNotaVenta();
+            }
+
             $correlativo = $this->correlativos->reservar($tipoComprobante);
 
             try {
@@ -371,6 +386,7 @@ class VentaController extends Controller
                 'moneda' => $request->input('moneda'),
                 'forma_pago' => $request->input('forma_pago'),
                 'metodo_pago' => $request->input('metodo_pago'),
+                'referencia_pago' => $request->input('referencia_pago'),
                 'cliente_tipo_documento' => $request->input('cliente_tipo_documento'),
                 'cliente_documento' => $request->input('cliente_documento'),
                 'cliente_nombre' => $request->input('cliente_nombre'),
@@ -705,6 +721,34 @@ class VentaController extends Controller
         };
     }
 
+    /**
+     * Instalaciones anteriores pueden tener las series electronicas pero no la
+     * serie interna NV. Se crea o reactiva antes de reservar el correlativo.
+     */
+    private function asegurarSerieNotaVenta(): void
+    {
+        if (!Schema::hasTable('comprobante_series')) {
+            return;
+        }
+
+        DB::table('comprobante_series')->insertOrIgnore([
+            'codigo_tipo_comprobante' => 'NV',
+            'nombre_tipo' => 'Nota de venta interna',
+            'serie' => 'NV01',
+            'correlativo_actual' => 0,
+            'activo' => true,
+            'creado_en' => now(),
+        ]);
+
+        DB::table('comprobante_series')
+            ->where('codigo_tipo_comprobante', 'NV')
+            ->where('serie', 'NV01')
+            ->update([
+                'nombre_tipo' => 'Nota de venta interna',
+                'activo' => true,
+            ]);
+    }
+
     private function autorizarFacturacion(Request $request): void
     {
         abort_if($request->user()?->role === 'delivery', 403, 'El rol delivery no puede gestionar facturación.');
@@ -756,6 +800,7 @@ class VentaController extends Controller
                 $table->string('moneda', 10)->default('PEN');
                 $table->string('forma_pago', 40)->default('Contado');
                 $table->string('metodo_pago', 30)->default('efectivo');
+                $table->string('referencia_pago', 80)->nullable();
                 $table->string('cliente_tipo_documento', 10)->nullable();
                 $table->string('cliente_documento', 20)->nullable();
                 $table->string('cliente_nombre', 150)->nullable();
@@ -801,6 +846,7 @@ class VentaController extends Controller
         $columnas = [
             'pedido_id' => fn (Blueprint $table) => $table->unsignedBigInteger('pedido_id')->nullable()->after('usuario_id'),
             'metodo_pago' => fn (Blueprint $table) => $table->string('metodo_pago', 30)->default('efectivo')->after('forma_pago'),
+            'referencia_pago' => fn (Blueprint $table) => $table->string('referencia_pago', 80)->nullable()->after('metodo_pago'),
             'cliente_tipo_documento' => fn (Blueprint $table) => $table->string('cliente_tipo_documento', 10)->nullable()->after('metodo_pago'),
             'cliente_documento' => fn (Blueprint $table) => $table->string('cliente_documento', 20)->nullable()->after('cliente_tipo_documento'),
             'cliente_nombre' => fn (Blueprint $table) => $table->string('cliente_nombre', 150)->nullable()->after('cliente_documento'),

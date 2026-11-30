@@ -1,18 +1,53 @@
 .clientes__card {
-  border-radius: 8px;
-  padding: 1.5rem;
+  overflow: hidden;
+  border: 1px solid #dfe7f1;
+  border-radius: 12px;
+  background: #ffffff;
   text-align: center;
-  border: 1px solid #e0e8f2;
-  box-shadow: 0 12px 28px rgba(25, 45, 76, 0.09);
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.clientes__card:hover {
+  transform: translateY(-3px);
+  border-color: #176b45;
+}
+
+.clientes__card .mat-mdc-card-content {
+  display: grid;
+  min-height: 214px;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 30px 26px !important;
 }
 
 .clientes__icono {
-  font-size: 2.5rem;
-  color: #ff6f00;
+  position: relative;
+  color: #176b45;
+}
+
+.clientes__icono app-icon {
+  width: 36px;
+  height: 36px;
+  font-size: 36px;
+}
+
+.clientes__card p {
+  max-width: 300px;
+  margin: 0;
+  color: #273852;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.clientes__card strong {
+  color: #10213d;
+  font-weight: 900;
 }
 
 @media (max-width: 575.98px) {
-  .clientes__card {
-    padding: 1.25rem;
+  .clientes__card .mat-mdc-card-content {
+    min-height: 190px;
+    padding: 24px 20px !important;
   }
 }

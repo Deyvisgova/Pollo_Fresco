@@ -1,9 +1,14 @@
+import { IconoLucideComponent } from '../../../compartido/icono-lucide/icono-lucide';
+import { SoloDigitosDirective } from '../../../compartido/directivas/solo-digitos.directive';
+import { SelectBonitoDirective } from '../../../compartido/directivas/select-bonito.directive';
+import { FechaCalendarioComponent } from '../../../compartido/fecha-calendario/fecha-calendario';
 import { CommonModule, Location } from '@angular/common';
 import { HttpClient, HttpClientModule, HttpHeaders, HttpParams } from '@angular/common/http';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { SesionServicio } from '../../../servicios/sesion.servicio';
+import { forkJoin } from 'rxjs';
 
 type TipoComprobante = 'factura' | 'boleta' | 'nota-venta';
 type TipoDocumentoCliente = 'ruc' | 'dni';
@@ -68,6 +73,7 @@ interface MetodoPago {
 
 interface VentaGuardada {
   comprobante_venta_id: number;
+  tipo_comprobante?: string;
   serie: string;
   numero: string;
   estado_sunat?: string;
@@ -113,8 +119,9 @@ interface PreparacionPedido {
   selector: 'app-privado-venta',
   // Componente informativo para la seccion de venta.
   standalone: true,
-  imports: [CommonModule, FormsModule, HttpClientModule],
+  imports: [IconoLucideComponent, CommonModule, FormsModule, HttpClientModule, SoloDigitosDirective, SelectBonitoDirective, FechaCalendarioComponent],
   templateUrl: './venta.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './venta.css'
 })
 export class PrivadoVenta implements OnInit {
@@ -125,12 +132,14 @@ export class PrivadoVenta implements OnInit {
 
   serie = 'F001';
   numero = '00012345';
-  fechaEmision = new Date().toISOString().split('T')[0];
+  fechaEmision = this.fechaActualLima();
   moneda = 'PEN';
   formaPago = 'Contado';
 
   consultaDocumento = '';
   consultaCargando = false;
+  documentoClienteVerificado: 'DNI' | 'RUC' | null = null;
+  registroManualCliente = false;
   mensajeError = '';
 
   cliente: ClienteFactura = {
@@ -150,6 +159,7 @@ export class PrivadoVenta implements OnInit {
   nuevoProducto = '';
   metodoPagoSeleccionado = 'efectivo';
   montoRecibido: number | null = null;
+  referenciaPago = '';
   metodosPago: MetodoPago[] = [
     { id: 'efectivo', etiqueta: 'Efectivo' },
     { id: 'tarjeta', etiqueta: 'Tarjeta' },
@@ -230,6 +240,40 @@ export class PrivadoVenta implements OnInit {
       return 0;
     }
     return Math.max(this.montoRecibido - this.total, 0);
+  }
+
+  get comprobanteAceptadoSunat(): boolean {
+    return ['ACEPTADO', 'ACEPTADO_CON_OBSERVACIONES'].includes(this.ultimaVentaEmitida?.estado_sunat ?? '');
+  }
+
+  get comprobantePuedeEntregarse(): boolean {
+    return !!this.ultimaVentaEmitida && (
+      this.ultimaVentaEmitida.serie.startsWith('NV')
+      || this.ultimaVentaEmitida.serie.startsWith('B')
+      || this.comprobanteAceptadoSunat
+    );
+  }
+
+  get comprobanteEsBoleta(): boolean {
+    return this.ultimaVentaEmitida?.tipo_comprobante === 'boleta'
+      || this.ultimaVentaEmitida?.serie.startsWith('B') === true;
+  }
+
+  get archivosEntregaCliente(): string {
+    return this.comprobanteEsBoleta || this.ultimaVentaEmitida?.serie.startsWith('NV')
+      ? 'PDF A4 por WhatsApp, correo u otra aplicación'
+      : 'PDF A4 + XML por WhatsApp, correo u otra aplicación';
+  }
+
+  get estadoEnvioAutomatico(): string {
+    if (!this.ultimaVentaEmitida) return '';
+    if (this.ultimaVentaEmitida.serie.startsWith('NV')) return 'Documento interno · no requiere SUNAT';
+    if (this.ultimaVentaEmitida.serie.startsWith('B') && !this.comprobanteAceptadoSunat) {
+      return 'Boleta programada para el resumen diario';
+    }
+    if (this.guardandoVenta) return 'Enviando automáticamente a SUNAT…';
+    if (this.comprobanteAceptadoSunat) return 'Enviado y aceptado por SUNAT';
+    return 'Pendiente de reintento automático';
   }
 
   totalDetalle(item: DetalleFactura): number {
@@ -394,6 +438,8 @@ export class PrivadoVenta implements OnInit {
     this.metodoPagoSeleccionado = metodoId;
     if (metodoId !== 'efectivo') {
       this.montoRecibido = null;
+    } else {
+      this.referenciaPago = '';
     }
   }
 
@@ -418,6 +464,10 @@ export class PrivadoVenta implements OnInit {
     }
     if (this.metodoPagoSeleccionado === 'efectivo' && this.montoRecibido !== null && this.montoRecibido < this.total) {
       this.errorVenta = 'El monto recibido es menor que el total. Corrige el pago antes de emitir.';
+      return;
+    }
+    if (this.metodoPagoSeleccionado !== 'efectivo' && !this.referenciaPago.trim()) {
+      this.errorVenta = 'Ingresa el numero de operacion o una referencia del pago.';
       return;
     }
 
@@ -445,6 +495,7 @@ export class PrivadoVenta implements OnInit {
       moneda: this.moneda,
       forma_pago: this.formaPago,
       metodo_pago: this.metodoPagoSeleccionado,
+      referencia_pago: this.referenciaPago.trim() || null,
       pedido_id: this.pedidoOrigenId,
       cliente_tipo_documento: this.tipoDocumentoCliente,
       cliente_documento: this.cliente.documento,
@@ -467,6 +518,9 @@ export class PrivadoVenta implements OnInit {
         this.advertenciaVenta = '';
         this.ultimaVentaEmitida = venta;
         this.mostrarModalVoucher = true;
+        if (!venta.serie.startsWith('NV') && !venta.serie.startsWith('B')) {
+          this.enviarSunat();
+        }
         if (this.pedidoOrigenId === null) {
           this.sincronizarConVentasDiarias(detallesValidos);
         }
@@ -483,12 +537,9 @@ export class PrivadoVenta implements OnInit {
     this.abrirComprobante('print');
   }
 
-  descargarVoucher(): void {
-    this.abrirComprobante('download');
-  }
-
-  descargarXmlVoucher(): void {
-    this.abrirXmlComprobante();
+  imprimirEnFormato(formato: 'a4' | 'ticket-80' | 'ticket-57'): void {
+    this.formatoVoucher = formato;
+    this.imprimirVoucher();
   }
 
   enviarSunat(): void {
@@ -518,8 +569,16 @@ export class PrivadoVenta implements OnInit {
   }
 
   limpiarCliente(): void {
+    this.documentoClienteVerificado = null;
+    this.registroManualCliente = false;
     this.consultaDocumento = '';
     this.cliente = { documento: '', nombre: '', direccion: '' };
+    this.mensajeError = '';
+  }
+
+  habilitarRegistroManualCliente(): void {
+    this.registroManualCliente = true;
+    this.documentoClienteVerificado = null;
     this.mensajeError = '';
   }
 
@@ -536,41 +595,92 @@ export class PrivadoVenta implements OnInit {
   }
 
   enviarVoucher(): void {
-    if (!this.ultimaVentaEmitida) {
+    if (!this.ultimaVentaEmitida || !this.comprobantePuedeEntregarse) {
+      this.errorVenta = 'El comprobante todavía se está procesando. Inténtalo nuevamente en unos segundos.';
+      return;
+    }
+    const venta = this.ultimaVentaEmitida;
+    if (this.comprobanteEsBoleta || venta.serie.startsWith('NV')) {
+      this.obtenerPdfBlob(venta.comprobante_venta_id, 'a4').subscribe({
+        next: async (pdf) => {
+          const archivo = new File([pdf], `${venta.serie}-${venta.numero}.pdf`, { type: 'application/pdf' });
+          if (navigator.share && navigator.canShare?.({ files: [archivo] })) {
+            await navigator.share({
+              title: `Comprobante ${venta.serie}-${venta.numero}`,
+              text: `Comprobante ${venta.serie}-${venta.numero}.`,
+              files: [archivo]
+            });
+            this.mensajeVenta = 'PDF compartido con el cliente.';
+            return;
+          }
+          this.descargarBlob(pdf, `${venta.serie}-${venta.numero}.pdf`);
+          this.mensajeVenta = 'El navegador no permite compartir el archivo; se descargó el PDF.';
+        },
+        error: () => {
+          this.errorVenta = 'No se pudo preparar el PDF para el cliente.';
+        }
+      });
       return;
     }
 
-    this.obtenerPdfBlob(this.ultimaVentaEmitida.comprobante_venta_id).subscribe({
-      next: async (blob) => {
-        const archivo = new File([blob], `comprobante-${this.ultimaVentaEmitida?.serie}-${this.ultimaVentaEmitida?.numero}.pdf`, {
-          type: 'application/pdf'
-        });
-
-        if (navigator.share && navigator.canShare?.({ files: [archivo] })) {
+    forkJoin({
+      pdf: this.obtenerPdfBlob(venta.comprobante_venta_id, 'a4'),
+      xml: this.obtenerXmlBlob(venta.comprobante_venta_id)
+    }).subscribe({
+      next: async ({ pdf, xml }) => {
+        const archivos = [
+          new File([pdf], `${venta.serie}-${venta.numero}.pdf`, { type: 'application/pdf' }),
+          new File([xml], `${venta.serie}-${venta.numero}.xml`, { type: 'application/xml' })
+        ];
+        if (navigator.share && navigator.canShare?.({ files: archivos })) {
           await navigator.share({
             title: 'Comprobante de venta',
-            text: 'Adjunto el comprobante de venta en PDF.',
-            files: [archivo]
+            text: `Comprobante ${venta.serie}-${venta.numero} y archivo electrónico XML.`,
+            files: archivos
           });
+          this.mensajeVenta = 'PDF y XML de la factura compartidos con el cliente.';
           return;
         }
-
-        this.errorVenta = 'Tu navegador no soporta el envio directo. Usa Descargar PDF.';
+        this.descargarBlob(pdf, `${venta.serie}-${venta.numero}.pdf`);
+        this.descargarBlob(xml, `${venta.serie}-${venta.numero}.xml`);
+        this.mensajeVenta = 'El navegador no permite compartir ambos archivos; se descargaron el PDF y XML.';
       },
       error: () => {
-        this.errorVenta = 'No se pudo generar el voucher para enviar.';
+        this.errorVenta = 'No se pudieron preparar el PDF y XML para el cliente.';
       }
     });
+  }
+
+  private descargarBlob(blob: Blob, nombre: string): void {
+    const url = URL.createObjectURL(blob);
+    const enlace = document.createElement('a');
+    enlace.href = url;
+    enlace.download = nombre;
+    enlace.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   cerrarModalVoucher(): void {
     this.mostrarModalVoucher = false;
   }
 
+  private fechaActualLima(): string {
+    const partes = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Lima',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const valor = (tipo: Intl.DateTimeFormatPartTypes) =>
+      partes.find((parte) => parte.type === tipo)?.value ?? '';
+
+    return `${valor('year')}-${valor('month')}-${valor('day')}`;
+  }
+
   private limpiarFormularioVenta(): void {
     this.tipoComprobante = 'factura';
     this.actualizarSerieNumero();
-    this.fechaEmision = new Date().toISOString().split('T')[0];
+    this.fechaEmision = this.fechaActualLima();
     this.moneda = 'PEN';
     this.formaPago = 'Contado';
     this.tipoDocumentoCliente = 'ruc';
@@ -584,6 +694,7 @@ export class PrivadoVenta implements OnInit {
     this.productoSeleccionado = '';
     this.metodoPagoSeleccionado = 'efectivo';
     this.montoRecibido = null;
+    this.referenciaPago = '';
     this.advertenciaVenta = '';
     this.pedidoOrigenId = null;
     this.limpiarBorradorVenta();
@@ -639,7 +750,7 @@ export class PrivadoVenta implements OnInit {
 
   private sincronizarConVentasDiarias(detalles: DetalleVentaValido[]): void {
     const headers = this.obtenerHeaders();
-    const fecha = this.fechaEmision || new Date().toISOString().slice(0, 10);
+    const fecha = this.fechaEmision || this.fechaActualLima();
 
     this.http.get<ProductoApi[]>('/api/otros-productos/productos', { headers }).subscribe({
       next: (productos) => {
@@ -783,36 +894,17 @@ export class PrivadoVenta implements OnInit {
     });
   }
 
-  private obtenerPdfBlob(ventaId: number) {
-    return this.http.get(this.obtenerUrlPdf(ventaId), {
+  private obtenerPdfBlob(ventaId: number, formato = this.formatoVoucher) {
+    return this.http.get(this.obtenerUrlPdf(ventaId, formato), {
       headers: this.obtenerHeaders(),
       responseType: 'blob'
     });
   }
 
-  private obtenerUrlPdf(ventaId: number): string {
-    return `/api/ventas/${ventaId}/pdf?formato=${this.formatoVoucher}`;
+  private obtenerUrlPdf(ventaId: number, formato = this.formatoVoucher): string {
+    return `/api/ventas/${ventaId}/pdf?formato=${formato}`;
   }
 
-
-  private abrirXmlComprobante(): void {
-    if (!this.ultimaVentaEmitida) {
-      return;
-    }
-
-    this.obtenerXmlBlob(this.ultimaVentaEmitida.comprobante_venta_id).subscribe({
-      next: (blob) => {
-        const url = URL.createObjectURL(blob);
-        const enlace = document.createElement('a');
-        enlace.href = url;
-        enlace.download = `comprobante-${this.ultimaVentaEmitida?.serie}-${this.ultimaVentaEmitida?.numero}.xml`;
-        enlace.click();
-      },
-      error: () => {
-        this.errorVenta = 'No se pudo generar el XML del comprobante.';
-      }
-    });
-  }
 
   private obtenerXmlBlob(ventaId: number) {
     return this.http.get(this.obtenerUrlXml(ventaId), {
@@ -856,6 +948,7 @@ export class PrivadoVenta implements OnInit {
         } else {
           this.autocompletarDesdeRuc(datos);
         }
+        this.consultaDocumento = '';
       },
       error: () => {
         this.mensajeError = 'No pudimos consultar SUNAT/RENIEC. Revisa el número o la configuración del servidor.';
@@ -868,6 +961,8 @@ export class PrivadoVenta implements OnInit {
   }
 
   private autocompletarDesdeDni(datos: Record<string, unknown>): void {
+    this.documentoClienteVerificado = 'DNI';
+    this.registroManualCliente = false;
     const apellidoPaterno = (datos['apellido_paterno'] as string) ?? '';
     const apellidoMaterno = (datos['apellido_materno'] as string) ?? '';
     const nombres = (datos['nombres'] as string) ?? (datos['nombre'] as string) ?? '';
@@ -883,6 +978,8 @@ export class PrivadoVenta implements OnInit {
   }
 
   private autocompletarDesdeRuc(datos: Record<string, unknown>): void {
+    this.documentoClienteVerificado = 'RUC';
+    this.registroManualCliente = false;
     this.cliente = {
       ...this.cliente,
       documento: ((datos['numero'] as string) ?? this.consultaDocumento).toString(),

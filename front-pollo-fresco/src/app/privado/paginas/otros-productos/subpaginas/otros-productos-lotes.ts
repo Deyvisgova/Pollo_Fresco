@@ -1,8 +1,11 @@
+import { IconoLucideComponent } from '../../../../compartido/icono-lucide/icono-lucide';
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpClientModule, HttpHeaders } from '@angular/common/http';
-import { Component, HostListener, OnInit } from '@angular/core';
+import { Component, HostListener, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SesionServicio } from '../../../../servicios/sesion.servicio';
+import { SelectBonitoDirective } from '../../../../compartido/directivas/select-bonito.directive';
+import { FechaCalendarioComponent } from '../../../../compartido/fecha-calendario/fecha-calendario';
 
 interface LoteRegistro {
   compraLoteId: number;
@@ -89,8 +92,9 @@ interface ProveedorApi {
 @Component({
   selector: 'app-privado-otros-productos-lotes',
   standalone: true,
-  imports: [CommonModule, FormsModule, HttpClientModule],
+  imports: [IconoLucideComponent, CommonModule, FormsModule, HttpClientModule, SelectBonitoDirective, FechaCalendarioComponent],
   templateUrl: './otros-productos-lotes.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './otros-productos-lotes.css'
 })
 export class PrivadoOtrosProductosLotes implements OnInit {
@@ -426,7 +430,7 @@ export class PrivadoOtrosProductosLotes implements OnInit {
     };
   }
 
-  eliminarLote(lote: LoteRegistro): void {
+  inhabilitarLote(lote: LoteRegistro): void {
     if (lote.estado === 'CERRADO') {
       return;
     }
@@ -438,11 +442,11 @@ export class PrivadoOtrosProductosLotes implements OnInit {
 
     swal
       .fire({
-        title: 'Eliminar lote - ',
-        text: 'Esta accion no se puede deshacer.',
+        title: 'Inhabilitar lote',
+        text: 'El lote permanecerá en el historial, pero ya no podrá utilizarse ni editarse.',
         icon: 'warning',
         showCancelButton: true,
-        confirmButtonText: 'Si, eliminar',
+        confirmButtonText: 'Sí, inhabilitar',
         cancelButtonText: 'Cancelar'
       })
       .then((resultado) => {
@@ -451,21 +455,25 @@ export class PrivadoOtrosProductosLotes implements OnInit {
         }
         const headers = this.obtenerHeaders();
         this.http
-          .delete(`/api/otros-productos/lotes/${lote.compraLoteId}`, { headers })
+          .patch(`/api/otros-productos/lotes/${lote.compraLoteId}/inhabilitar`, {}, { headers })
           .subscribe({
             next: () => {
-              this.lotes = this.lotes.filter((item) => item.compraLoteId !== lote.compraLoteId);
+              this.lotes = this.lotes.map((item) =>
+                item.compraLoteId === lote.compraLoteId
+                  ? { ...item, estado: 'CERRADO' }
+                  : item
+              );
               swal.fire({
-                title: 'Eliminado',
-                text: 'El lote se elimino correctamente.',
+                title: 'Inhabilitado',
+                text: 'El lote se inhabilitó y permanece disponible en el historial.',
                 icon: 'success',
               });
             },
             error: () => {
-              this.mensajeError = 'No pudimos eliminar el lote. Intenta nuevamente.';
+              this.mensajeError = 'No pudimos inhabilitar el lote. Intenta nuevamente.';
               swal.fire({
                 title: 'Error',
-                text: 'No se pudo eliminar el lote.',
+                text: 'No se pudo inhabilitar el lote.',
                 icon: 'error',
               });
             }

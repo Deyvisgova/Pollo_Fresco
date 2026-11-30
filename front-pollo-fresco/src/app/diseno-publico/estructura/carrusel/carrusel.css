@@ -1,79 +1,13 @@
-.carrusel {
-  width: 100%;
-  background: #f5f8fc;
-  padding: 2.5rem 0;
-  margin-bottom: 2rem;
-  border-bottom: 1px solid #dde6f1;
-}
-
-.carrusel__contenido {
-  padding-left: clamp(0.75rem, 2vw, 2rem);
-  padding-right: clamp(0.75rem, 2vw, 2rem);
-}
-
-.carrusel__tarjeta {
-  border-radius: 8px;
-  overflow: hidden;
-  background: #eef3f8;
-  box-shadow: 0 18px 40px rgba(24, 51, 88, 0.14);
-}
-
-.carrusel__tarjeta img {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1600 / 700;
-  object-fit: fill;
-}
-
-.carrusel__controles {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 1.5rem;
-}
-
-.carrusel__indicadores {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.carrusel__indicador {
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-  border: none;
-  background: rgba(122, 46, 13, 0.25);
-  transition: background 0.2s ease, transform 0.2s ease;
-}
-
-.carrusel__indicador--activo {
-  background: #7a2e0d;
-  transform: scale(1.1);
-}
-
-.carrusel :is(h2, mat-card-title) {
-  color: #12376c;
-}
-
-.carrusel :is(p, mat-card-content) {
-  color: #52647f;
-}
-
-@media (max-width: 991.98px) {
-  .carrusel {
-    padding: 1.75rem 0;
-  }
-
-  .carrusel__acciones {
-    width: 100%;
-  }
-}
-
-@media (max-width: 575.98px) {
-  .carrusel {
-    padding: 1.5rem 0;
-    margin-bottom: 1.5rem;
-  }
-
-  .carrusel__tarjeta img { height: auto; }
-}
+.carrusel-hero{position:relative;width:100vw;height:min(41.6667vw,800px);min-height:560px;margin-inline:calc(50% - 50vw);overflow:hidden;isolation:isolate;background:#072a1d;color:#fff}
+.carrusel-hero__viewport{width:100%;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scroll-behavior:smooth;overscroll-behavior-x:contain;scrollbar-width:none;touch-action:pan-x pan-y}.carrusel-hero__viewport::-webkit-scrollbar{display:none}
+.carrusel-hero__track{display:flex;width:max-content;height:100%}.carrusel-hero__slide{position:relative;flex:0 0 100vw;width:100vw;height:100%;overflow:hidden;scroll-snap-align:start;scroll-snap-stop:always}
+.carrusel-hero__banner-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}.carrusel-hero__vignette{position:absolute;inset:0;background:linear-gradient(90deg,rgba(7,31,22,.94),rgba(7,31,22,.64) 38%,rgba(7,31,22,.14) 74%,rgba(7,31,22,.4)),linear-gradient(0deg,rgba(7,31,22,.8),transparent 54%)}
+.carrusel-hero__stage{position:relative;z-index:2;display:flex;align-items:center;width:min(1440px,100%);height:100%;margin:auto;padding:clamp(76px,9vw,120px) clamp(54px,7vw,112px)}.carrusel-hero__content-card{width:min(650px,72vw)}
+.carrusel-hero__badge-row,.carrusel-hero__trust-chips,.carrusel-hero__actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.carrusel-hero__badge-row{margin-bottom:18px}.carrusel-hero__glass-badge,.carrusel-hero__counter,.trust-chip{display:inline-flex;align-items:center;gap:8px;padding:7px 0;border:0;border-bottom:1px solid rgba(255,255,255,.38);border-radius:0;background:transparent;font-size:.82rem;font-weight:900}.carrusel-hero__glass-badge{color:#f5c75f}.pulse-dot{width:8px;height:8px;border-radius:50%;background:#4ade80}.carrusel-hero__counter .highlight{color:#f5c75f}
+.carrusel-hero__title{max-width:12ch;margin:0;font-size:clamp(3rem,6.4vw,6.4rem);font-weight:950;letter-spacing:-.04em;line-height:.94;text-wrap:balance;text-shadow:0 14px 38px rgba(0,0,0,.55)}.carrusel-hero__summary{max-width:58ch;margin:20px 0 22px;color:rgba(255,255,255,.9);font-size:clamp(1rem,1.45vw,1.22rem);line-height:1.58}.carrusel-hero__trust-chips{margin-bottom:26px}.trust-chip app-icon{width:18px;height:18px;color:#4ade80;font-size:18px}
+.btn-hero-primary,.btn-hero-whatsapp{display:inline-flex!important;align-items:center!important;justify-content:center!important;min-height:52px!important;padding:0 22px!important;border:1px solid transparent!important;border-radius:10px!important;color:#fff!important;font-weight:900!important;box-shadow:0 10px 24px rgba(0,0,0,.2)!important;transition:transform .22s ease,background-color .22s ease!important}.btn-hero-primary{background:#c93f2b!important}.btn-hero-primary:hover{background:#a93324!important;transform:translateY(-2px)}.btn-hero-whatsapp{border-color:rgba(255,255,255,.34)!important;background:#0c3b2a!important;cursor:pointer}.btn-hero-whatsapp:hover{background:#145b3c!important;transform:translateY(-2px)}.btn-hero-primary app-icon,.btn-hero-whatsapp app-icon{margin-right:8px}
+.carrusel-hero__arrow{position:absolute;top:50%;z-index:5;display:grid;place-items:center;width:50px;height:50px;border:1px solid rgba(255,255,255,.4);border-radius:50%;background:rgba(7,31,22,.82);color:#fff;cursor:pointer;transform:translateY(-50%);transition:background .2s ease,transform .2s ease}.carrusel-hero__arrow:hover{background:#f5c75f;color:#17261f;transform:translateY(-50%) scale(1.06)}.carrusel-hero__arrow--prev{left:20px}.carrusel-hero__arrow--next{right:20px}
+.carrusel-hero__dots{position:absolute;left:50%;bottom:24px;z-index:6;display:flex;align-items:center;gap:10px;padding:0;transform:translateX(-50%)}.carrusel-hero__dots button{width:10px;height:10px;padding:0;border:1px solid rgba(255,255,255,.72);border-radius:50%;background:transparent;cursor:pointer;transition:background .2s ease}.carrusel-hero__dots button.active{background:#f5c75f}.carrusel-hero__dots button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+@media(max-width:1024px){.carrusel-hero{height:auto;min-height:clamp(620px,78svh,760px)}.carrusel-hero__stage{align-items:flex-end;padding:82px 52px 72px}.carrusel-hero__content-card{width:min(640px,88vw)}}
+@media(max-width:767.98px){.carrusel-hero{min-height:clamp(620px,82svh,720px)}.carrusel-hero__viewport{scroll-behavior:smooth}.carrusel-hero__banner-img{object-position:58% center}.carrusel-hero__vignette{background:linear-gradient(0deg,rgba(7,31,22,.96),rgba(7,31,22,.72) 48%,rgba(7,31,22,.08) 82%)}.carrusel-hero__stage{align-items:flex-end;padding:62px 16px 76px}.carrusel-hero__content-card{width:100%}.carrusel-hero__badge-row{margin-bottom:12px}.carrusel-hero__glass-badge,.carrusel-hero__counter{padding:7px 10px;font-size:.7rem}.carrusel-hero__title{font-size:clamp(2.35rem,12vw,3.25rem);line-height:.98}.carrusel-hero__summary{margin:12px 0 15px;font-size:.9rem;line-height:1.45}.carrusel-hero__trust-chips{display:grid;gap:7px;margin-bottom:15px}.trust-chip{width:100%;padding:7px 11px;font-size:.8rem}.carrusel-hero__actions{display:grid;grid-template-columns:1fr;gap:8px}.btn-hero-primary,.btn-hero-whatsapp{width:100%!important;min-height:48px!important}.carrusel-hero__arrow{display:none}.carrusel-hero__dots{bottom:18px}}
+@media(prefers-reduced-motion:reduce){.carrusel-hero__viewport{scroll-behavior:auto}.carrusel-hero__arrow,.carrusel-hero__dots button{transition:none}}

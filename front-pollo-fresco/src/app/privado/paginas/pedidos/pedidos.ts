@@ -1,3 +1,5 @@
+import { IconoLucideComponent } from '../../../compartido/icono-lucide/icono-lucide';
+import { SoloDigitosDirective } from '../../../compartido/directivas/solo-digitos.directive';
 import { CommonModule } from '@angular/common';
 import {
   HttpClient,
@@ -9,14 +11,19 @@ import {
   AfterViewChecked,
   Component,
   ElementRef,
+  HostListener,
   OnDestroy,
   OnInit,
   ViewChild,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 import type * as Leaflet from 'leaflet';
 import { SesionServicio } from '../../../servicios/sesion.servicio';
+import { SelectBonitoDirective } from '../../../compartido/directivas/select-bonito.directive';
+import { FechaCalendarioComponent } from '../../../compartido/fecha-calendario/fecha-calendario';
 
 interface PedidoCliente {
   cliente_id: number;
@@ -114,7 +121,7 @@ interface DetalleFormulario {
   cantidad: number;
   unidad: 'KG' | 'UND';
   descripcion: string;
-  precioUnitario: number;
+  precioUnitario: number | null;
   productoId?: number | null;
   grupoVenta?: 'HUEVOS' | 'CONGELADO' | 'OTROS' | null;
   presentacionVenta?: PresentacionHuevo;
@@ -169,13 +176,12 @@ interface EstadoVentaDiariaPedidoApi {
 @Component({
   selector: 'app-privado-pedidos',
   standalone: true,
-  imports: [CommonModule, FormsModule, HttpClientModule],
+  imports: [IconoLucideComponent, CommonModule, FormsModule, HttpClientModule, SelectBonitoDirective, SoloDigitosDirective, FechaCalendarioComponent],
   templateUrl: './pedidos.html',
-  styleUrl: './pedidos.css',
+  changeDetection: ChangeDetectionStrategy.Eager,
+  styleUrls: ['./pedidos.css', './pedidos-cliente-modal.css'],
 })
 export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
-  private token =
-    'f3ba6fa1f3a2b2d1a6390dc06d831ebad2f218a9d3ba43e7f1f42b425dd03e26';
 
   subpaginaActiva: 'registrar' | 'registros' | 'cuentas' | 'delivery' =
     'registrar';
@@ -197,8 +203,13 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   terminoCliente = '';
   clientesSugeridos: PedidoCliente[] = [];
   clienteSeleccionado: PedidoCliente | null = null;
+  buscandoClientes = false;
+  private busquedaClienteTimer: ReturnType<typeof setTimeout> | null = null;
+  private busquedaClienteSuscripcion: Subscription | null = null;
+  private busquedaClienteId = 0;
 
   fechaHoraCreacion = '';
+  fechaHoraPagoActual = '';
   tipoPedidoFormulario: 'MESA' | 'DELIVERY' = 'DELIVERY';
   mesaFormulario = '';
   detalles: DetalleFormulario[] = [this.crearDetalleVacio()];
@@ -213,8 +224,12 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   consultaCargando = false;
   guardandoCliente = false;
   formularioCliente: ClienteFormulario = this.crearFormularioCliente();
+  erroresFormularioCliente: Partial<Record<keyof ClienteFormulario, string>> = {};
+  mensajeCliente = '';
+  documentoClienteVerificado: 'DNI' | 'RUC' | null = null;
+  registroManualCliente = false;
 
-  estadoDestino: 2 | 3 | 4 | 5 = 2;
+  estadoDestino: 2 | 3 | 5 = 2;
   motivoCancelacion = '';
   montoRecibido: number | null = null;
   latitud: number | null = null;
@@ -238,6 +253,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   filtroClienteRegistros = '';
   filtroFechaDesdeRegistros = '';
   filtroFechaHastaRegistros = '';
+  filtroTipoPedidoRegistros = '';
   filtroEstadoRegistros = '';
   filtroEstadoPagoRegistros = '';
   private readonly claveVueltosPagados = 'pedidos_delivery_vueltos_pagados';
@@ -259,6 +275,8 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   private vueltosPagados = new Set<number>();
   private reinicioVistaDeliveryTimer: ReturnType<typeof setTimeout> | null =
     null;
+  private relojPedidoTimer: ReturnType<typeof setInterval> | null = null;
+  private cuentasActualizacionTimer: ReturnType<typeof setInterval> | null = null;
   @ViewChild('mapaDeliveryContenedor')
   private mapaDeliveryContenedor?: ElementRef<HTMLDivElement>;
   mostrarMapaDelivery = false;
@@ -280,6 +298,13 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   ngOnInit(): void {
     this.cargarVueltosPagados();
     this.fechaHoraCreacion = this.fechaActualIsoLocal();
+    this.fechaHoraPagoActual = this.formatearFechaHoraLimaActual();
+    this.relojPedidoTimer = setInterval(() => {
+      this.fechaHoraPagoActual = this.formatearFechaHoraLimaActual();
+      if (this.subpaginaActiva === 'registrar' && !this.guardandoPedido) {
+        this.fechaHoraCreacion = this.fechaActualIsoLocal();
+      }
+    }, 1000);
     this.programarReinicioVistaDelivery();
 
     if (this.usuarioEsDelivery()) {
@@ -297,6 +322,19 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   ngOnDestroy(): void {
+    this.detenerActualizacionCuenta();
+
+    if (this.busquedaClienteTimer !== null) {
+      clearTimeout(this.busquedaClienteTimer);
+      this.busquedaClienteTimer = null;
+    }
+    this.busquedaClienteSuscripcion?.unsubscribe();
+
+    if (this.relojPedidoTimer !== null) {
+      clearInterval(this.relojPedidoTimer);
+      this.relojPedidoTimer = null;
+    }
+
     if (this.reinicioVistaDeliveryTimer !== null) {
       clearTimeout(this.reinicioVistaDeliveryTimer);
       this.reinicioVistaDeliveryTimer = null;
@@ -314,6 +352,10 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   cambiarSubpagina(
     subpagina: 'registrar' | 'registros' | 'cuentas' | 'delivery',
   ): void {
+    if (subpagina !== 'cuentas') {
+      this.detenerActualizacionCuenta();
+    }
+
     if (this.usuarioEsDelivery()) {
       this.subpaginaActiva = 'delivery';
       this.cargarPedidos('delivery');
@@ -394,6 +436,12 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
           }
           this.cuentasPorCobrar = cuentas;
           this.pedidos = cuentas.flatMap((cuenta) => cuenta.pedidos ?? []);
+          if (this.cuentaClienteSeleccionada) {
+            const clienteId = this.cuentaClienteSeleccionada.cliente.cliente_id;
+            this.cuentaClienteSeleccionada =
+              cuentas.find((cuenta) => cuenta.cliente.cliente_id === clienteId) ??
+              null;
+          }
           this.aplicarFiltro();
           this.cargando = false;
         },
@@ -456,6 +504,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
         const nombreCliente = this.obtenerNombreCliente(cliente).toLowerCase();
         const documento =
           `${cliente?.dni ?? ''} ${cliente?.ruc ?? ''}`.toLowerCase();
+        const referencia = (cliente?.referencias ?? '').toLowerCase();
         const pedidos = cuenta.pedidos ?? [];
         const coincidePedido = pedidos.some(
           (pedido) =>
@@ -466,6 +515,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
           !termino ||
           nombreCliente.includes(termino) ||
           documento.includes(termino) ||
+          referencia.includes(termino) ||
           coincidePedido
         );
       });
@@ -491,6 +541,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
           .toLowerCase();
       // Fuente secundaria para busquedas rapidas por documento.
       const dniCliente = (pedido.cliente?.dni ?? '').toLowerCase();
+      const referenciaCliente = (pedido.cliente?.referencias ?? '').toLowerCase();
       // Fecha real registrada al crear el pedido, usada para los filtros de rango.
       const fechaPedido = pedido.fecha_hora_creacion
         ? new Date(pedido.fecha_hora_creacion)
@@ -501,7 +552,8 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
         `${pedido.pedido_id}`.includes(termino) ||
         numeroVisual.includes(termino) ||
         nombreCliente.includes(termino) ||
-        dniCliente.includes(termino);
+        dniCliente.includes(termino) ||
+        referenciaCliente.includes(termino);
       const usarFiltrosRegistros =
         this.subpaginaActiva === 'registros' ||
         this.subpaginaActiva === 'cuentas';
@@ -515,17 +567,28 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
         !usarFiltrosRegistros ||
         !clienteFiltro ||
         nombreCliente.includes(clienteFiltro) ||
-        dniCliente.includes(clienteFiltro);
+        dniCliente.includes(clienteFiltro) ||
+        referenciaCliente.includes(clienteFiltro);
       const coincideEstado =
         !usarFiltrosRegistros ||
         !this.filtroEstadoRegistros ||
         this.obtenerEtiquetaEstado(pedido.estado_id) ===
           this.filtroEstadoRegistros;
+      const coincideTipoPedido =
+        !usarFiltrosRegistros ||
+        !this.filtroTipoPedidoRegistros ||
+        (pedido.tipo_pedido ?? 'DELIVERY') ===
+          this.filtroTipoPedidoRegistros;
       const coincideEstadoPago =
         !usarFiltrosRegistros ||
         !this.filtroEstadoPagoRegistros ||
-        this.obtenerEtiquetaEstadoPago(pedido) ===
-          this.filtroEstadoPagoRegistros;
+        (this.filtroEstadoPagoRegistros === 'VUELTO_PENDIENTE'
+          ? this.mostrarAccionPagarVuelto(pedido)
+          : this.filtroEstadoPagoRegistros === 'VUELTO_ENTREGADO'
+            ? this.obtenerMontoVuelto(pedido) > 0 &&
+              this.estaVueltoPagado(pedido)
+            : this.obtenerEtiquetaEstadoPago(pedido) ===
+              this.filtroEstadoPagoRegistros);
       const coincideFechaDesde =
         !usarFiltrosRegistros ||
         !fechaDesde ||
@@ -542,6 +605,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
         coincideFechaDelivery &&
         coincideCuentaPendiente &&
         coincideCliente &&
+        coincideTipoPedido &&
         coincideEstado &&
         coincideEstadoPago &&
         coincideFechaDesde &&
@@ -555,33 +619,64 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     this.filtroClienteRegistros = '';
     this.filtroFechaDesdeRegistros = '';
     this.filtroFechaHastaRegistros = '';
+    this.filtroTipoPedidoRegistros = '';
     this.filtroEstadoRegistros = '';
     this.filtroEstadoPagoRegistros = '';
     this.aplicarFiltro();
   }
 
   buscarClientes(): void {
+    this.productosFiltrados = [];
+    document.dispatchEvent(new CustomEvent('select-bonito-cerrar'));
     const termino = this.terminoCliente.trim();
-    if (!termino) {
+
+    if (this.busquedaClienteTimer !== null) {
+      clearTimeout(this.busquedaClienteTimer);
+      this.busquedaClienteTimer = null;
+    }
+    this.busquedaClienteSuscripcion?.unsubscribe();
+    this.busquedaClienteSuscripcion = null;
+    this.buscandoClientes = false;
+
+    if (termino.length < 2) {
       this.clientesSugeridos = [];
       return;
     }
 
-    this.http
-      .get<
-        PedidoCliente[]
-      >(`/api/clientes?search=${encodeURIComponent(termino)}`, { headers: this.obtenerHeaders() })
-      .subscribe({
-        next: (clientes) => {
-          this.clientesSugeridos = clientes.slice(0, 6);
-        },
-        error: () => {
-          this.clientesSugeridos = [];
-        },
-      });
+    const busquedaId = ++this.busquedaClienteId;
+    this.busquedaClienteTimer = setTimeout(() => {
+      this.busquedaClienteTimer = null;
+      this.buscandoClientes = true;
+      const params = new HttpParams().set('search', termino).set('limit', '8');
+
+      this.busquedaClienteSuscripcion = this.http
+        .get<PedidoCliente[]>('/api/clientes', {
+          headers: this.obtenerHeaders(),
+          params,
+        })
+        .subscribe({
+          next: (clientes) => {
+            if (busquedaId !== this.busquedaClienteId || this.terminoCliente.trim() !== termino) {
+              return;
+            }
+            this.clientesSugeridos = clientes;
+            this.buscandoClientes = false;
+          },
+          error: () => {
+            if (busquedaId === this.busquedaClienteId) {
+              this.clientesSugeridos = [];
+              this.buscandoClientes = false;
+            }
+          },
+        });
+    }, 300);
   }
 
   seleccionarCliente(cliente: PedidoCliente): void {
+    this.busquedaClienteId++;
+    this.busquedaClienteSuscripcion?.unsubscribe();
+    this.busquedaClienteSuscripcion = null;
+    this.buscandoClientes = false;
     this.clienteSeleccionado = cliente;
     this.terminoCliente =
       `${cliente.nombres} ${cliente.apellidos ?? ''}`.trim();
@@ -589,8 +684,12 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   abrirModalCliente(): void {
+    this.documentoClienteVerificado = null;
+    this.registroManualCliente = false;
     this.formularioCliente = this.crearFormularioCliente();
     this.consultaDocumento = '';
+    this.erroresFormularioCliente = {};
+    this.mensajeCliente = '';
     this.mostrarModalCliente = true;
   }
 
@@ -598,14 +697,16 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     this.mostrarModalCliente = false;
     this.consultaCargando = false;
     this.guardandoCliente = false;
+    this.erroresFormularioCliente = {};
+    this.mensajeCliente = '';
   }
 
   consultarDocumentoApi(): void {
-    this.mensajeError = '';
+    this.mensajeCliente = '';
     const documento = this.consultaDocumento.trim();
 
     if (!/^\d+$/.test(documento)) {
-      this.mensajeError = 'El documento solo debe contener digitos.';
+      this.mensajeCliente = 'El documento solo debe contener dígitos.';
       return;
     }
 
@@ -625,22 +726,27 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       return;
     }
 
-    this.mensajeError = 'El documento debe tener 8 (DNI) u 11 (RUC) digitos.';
+    this.mensajeCliente = 'El documento debe tener 8 dígitos (DNI) u 11 dígitos (RUC).';
   }
 
   guardarClienteDesdeModal(): void {
+    if (!this.validarFormularioCliente()) {
+      this.mensajeCliente = 'Revisa los campos señalados antes de guardar.';
+      return;
+    }
     this.guardandoCliente = true;
+    this.mensajeCliente = '';
 
     const payload = {
-      dni: this.formularioCliente.dni || null,
-      ruc: this.formularioCliente.ruc || null,
-      nombres: this.formularioCliente.nombres || '',
-      apellidos: this.formularioCliente.apellidos || '',
-      nombre_empresa: this.formularioCliente.nombreEmpresa || '',
-      celular: this.formularioCliente.celular || '',
-      direccion: this.formularioCliente.direccion || '',
-      direccion_fiscal: this.formularioCliente.direccionFiscal || '',
-      referencias: this.formularioCliente.referencias || '',
+      dni: this.formularioCliente.dni.trim() || null,
+      ruc: this.formularioCliente.ruc.trim() || null,
+      nombres: this.formularioCliente.nombres.trim(),
+      apellidos: this.formularioCliente.apellidos.trim(),
+      nombre_empresa: this.formularioCliente.nombreEmpresa.trim() || null,
+      celular: this.formularioCliente.celular.trim() || null,
+      direccion: this.formularioCliente.direccion.trim() || null,
+      direccion_fiscal: this.formularioCliente.direccionFiscal.trim() || null,
+      referencias: this.formularioCliente.referencias.trim() || null,
     };
 
     this.http
@@ -655,7 +761,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
         },
         error: (error) => {
           this.guardandoCliente = false;
-          this.mensajeError = this.extraerError(
+          this.mensajeCliente = this.extraerError(
             error,
             'No se pudo guardar el cliente.',
           );
@@ -664,11 +770,43 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   limpiarFormularioCliente(): void {
+    this.documentoClienteVerificado = null;
+    this.registroManualCliente = false;
     this.consultaDocumento = '';
     this.formularioCliente = this.crearFormularioCliente();
+    this.erroresFormularioCliente = {};
+    this.mensajeCliente = '';
+  }
+
+  habilitarRegistroManualCliente(): void {
+    this.registroManualCliente = true;
+    this.documentoClienteVerificado = null;
+    this.mensajeCliente = '';
+  }
+
+  private validarFormularioCliente(): boolean {
+    const errores: Partial<Record<keyof ClienteFormulario, string>> = {};
+    const dni = this.formularioCliente.dni.trim();
+    const ruc = this.formularioCliente.ruc.trim();
+    const nombres = this.formularioCliente.nombres.trim();
+    const empresa = this.formularioCliente.nombreEmpresa.trim();
+    const celular = this.formularioCliente.celular.trim();
+    if (!dni && !ruc) { errores.dni = 'Ingresa un DNI o un RUC.'; errores.ruc = 'Ingresa un DNI o un RUC.'; }
+    if (dni && !/^\d{8}$/.test(dni)) errores.dni = 'El DNI debe tener exactamente 8 dígitos.';
+    if (ruc && !/^\d{11}$/.test(ruc)) errores.ruc = 'El RUC debe tener exactamente 11 dígitos.';
+    if (dni && !nombres) errores.nombres = 'Ingresa el nombre de la persona asociada al DNI.';
+    if (ruc && !empresa) errores.nombreEmpresa = 'Ingresa la razón social asociada al RUC.';
+    if (celular && !/^\d{9}$/.test(celular)) errores.celular = 'El celular debe tener 9 dígitos.';
+    if (this.formularioCliente.apellidos.trim().length > 80) errores.apellidos = 'Máximo 80 caracteres.';
+    if (nombres.length > 80) errores.nombres = 'Máximo 80 caracteres.';
+    if (empresa.length > 100) errores.nombreEmpresa = 'Máximo 100 caracteres.';
+    this.erroresFormularioCliente = errores;
+    return Object.keys(errores).length === 0;
   }
 
   actualizarBusquedaProductos(): void {
+    this.cerrarSugerenciasClientes();
+    document.dispatchEvent(new CustomEvent('select-bonito-cerrar'));
     const termino = this.productoSeleccionado.trim().toLowerCase();
     if (!termino) {
       this.productosFiltrados = [];
@@ -678,6 +816,34 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     this.productosFiltrados = this.productosDisponibles
       .map((producto) => producto.nombre)
       .filter((nombre) => nombre.toLowerCase().includes(termino));
+  }
+
+  activarBusquedaCliente(): void {
+    this.productosFiltrados = [];
+    document.dispatchEvent(new CustomEvent('select-bonito-cerrar'));
+  }
+
+  activarBusquedaProducto(): void {
+    this.cerrarSugerenciasClientes();
+    document.dispatchEvent(new CustomEvent('select-bonito-cerrar'));
+  }
+
+  @HostListener('document:select-bonito-abierto')
+  cerrarBusquedasAlAbrirSelect(): void {
+    this.productosFiltrados = [];
+    this.cerrarSugerenciasClientes();
+  }
+
+  private cerrarSugerenciasClientes(): void {
+    this.busquedaClienteId++;
+    if (this.busquedaClienteTimer !== null) {
+      clearTimeout(this.busquedaClienteTimer);
+      this.busquedaClienteTimer = null;
+    }
+    this.busquedaClienteSuscripcion?.unsubscribe();
+    this.busquedaClienteSuscripcion = null;
+    this.buscandoClientes = false;
+    this.clientesSugeridos = [];
   }
 
   seleccionarProductoDesdeBuscador(): void {
@@ -727,12 +893,17 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     this.productosFiltrados = [];
   }
 
+  seleccionarProductoSugerido(nombre: string): void {
+    this.productoSeleccionado = nombre;
+    this.seleccionarProductoDesdeBuscador();
+  }
+
   agregarLineaDetalle(descripcion = ''): void {
     this.detalles.push({
       cantidad: 1,
       unidad: 'KG',
       descripcion,
-      precioUnitario: 0,
+      precioUnitario: null,
       productoId: null,
       grupoVenta: null,
       presentacionVenta: 'UNIDAD',
@@ -873,7 +1044,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       (item) =>
         item.descripcion.trim() &&
         item.cantidad > 0 &&
-        item.precioUnitario >= 0,
+        Number(item.precioUnitario ?? 0) >= 0,
     );
 
     if (!detallesValidos.length) {
@@ -923,8 +1094,8 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
 
   seleccionarPedido(pedido: PedidoDelivery): void {
     this.pedidoSeleccionado = pedido;
-    this.estadoDestino = [2, 3, 4, 5].includes(pedido.estado_id)
-      ? (pedido.estado_id as 2 | 3 | 4 | 5)
+    this.estadoDestino = [2, 3, 5].includes(pedido.estado_id)
+      ? (pedido.estado_id as 2 | 3 | 5)
       : 2;
     this.motivoCancelacion = pedido.motivo_cancelacion ?? '';
     this.montoRecibido = null;
@@ -950,11 +1121,13 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   pedidosPendientesDelivery(): PedidoDelivery[] {
-    return this.pedidosFiltrados.filter((pedido) => pedido.estado_id === 1);
+    return this.pedidosFiltrados.filter(
+      (pedido) => pedido.estado_id === 1 || pedido.estado_id === 4,
+    );
   }
 
   pedidosEnRutaDelivery(): PedidoDelivery[] {
-    return this.pedidosFiltrados.filter((pedido) => pedido.estado_id === 4);
+    return [];
   }
 
   pedidosEntregadosDelivery(): PedidoDelivery[] {
@@ -985,7 +1158,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
 
     if (!pedidosConUbicacion.length) {
       this.mensajeError =
-        'No hay pedidos pendientes o en ruta con coordenadas guardadas.';
+        'No hay pedidos pendientes con coordenadas guardadas.';
       return;
     }
 
@@ -1011,8 +1184,8 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     navigator.geolocation.getCurrentPosition(
       (posicion) => {
         this.ubicacionActualDelivery = {
-          latitud: Number(posicion.coords.latitude.toFixed(7)),
-          longitud: Number(posicion.coords.longitude.toFixed(7)),
+          latitud: Number(posicion.coords.latitude.toFixed(8)),
+          longitud: Number(posicion.coords.longitude.toFixed(8)),
         };
         this.puntosRutaDelivery = this.ordenarPuntosRuta(
           this.puntosRutaDelivery.map((punto) => ({ ...punto })),
@@ -1235,6 +1408,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       const nombre = this.obtenerNombreCliente(cliente).toLowerCase();
       const documento =
         `${cliente?.dni ?? ''} ${cliente?.ruc ?? ''}`.toLowerCase();
+      const referencia = (cliente?.referencias ?? '').toLowerCase();
       const pedidos = cuenta.pedidos ?? [];
       const coincidePedido = pedidos.some((pedido) =>
         `${pedido.pedido_id}`.includes(termino),
@@ -1247,40 +1421,16 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       return (
         nombre.includes(termino) ||
         documento.includes(termino) ||
+        referencia.includes(termino) ||
         coincidePedido ||
         coincideProducto
       );
     });
   }
 
-  tomarPedido(pedido: PedidoDelivery): void {
-    this.guardandoGestion = true;
-    this.mensajeError = '';
-
-    this.http
-      .patch<PedidoDelivery>(
-        `/api/pedidos-delivery/${pedido.pedido_id}/tomar`,
-        {},
-        { headers: this.obtenerHeaders() },
-      )
-      .subscribe({
-        next: () => {
-          this.guardandoGestion = false;
-          this.recargarVistaActual();
-        },
-        error: (error) => {
-          this.guardandoGestion = false;
-          this.mensajeError = this.extraerError(
-            error,
-            'No se pudo tomar el pedido.',
-          );
-        },
-      });
-  }
-
-  cambiarEstadoDelivery(pedido: PedidoDelivery, estadoId: 2 | 4 | 5): void {
-    if (!this.pedidoTomadoPorMi(pedido)) {
-      this.mensajeError = 'Primero debes tomar el pedido.';
+  cambiarEstadoDelivery(pedido: PedidoDelivery, estadoId: 2 | 5): void {
+    if (!this.pedidoDisponibleParaGestion(pedido)) {
+      this.mensajeError = 'Este pedido está asignado a otro delivery.';
       return;
     }
 
@@ -1338,7 +1488,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       .patch(
         `/api/pedidos-delivery/${pedido.pedido_id}/gestion`,
         {
-          estado_id: pedido.estado_id,
+          estado_id: pedido.estado_id === 4 ? 1 : pedido.estado_id,
           motivo_cancelacion:
             pedido.estado_id === 3 ? pedido.motivo_cancelacion : null,
           estado_pago: 'COMPLETO',
@@ -1382,10 +1532,29 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   abrirCuentaCliente(cuenta: CuentaCliente): void {
     this.cuentaClienteSeleccionada = cuenta;
     this.mensajeError = '';
+    this.iniciarActualizacionCuenta();
   }
 
   cerrarCuentaCliente(): void {
     this.cuentaClienteSeleccionada = null;
+    this.detenerActualizacionCuenta();
+  }
+
+  private iniciarActualizacionCuenta(): void {
+    this.detenerActualizacionCuenta();
+    this.cargarCuentasPorCobrar();
+    this.cuentasActualizacionTimer = setInterval(() => {
+      if (this.cuentaClienteSeleccionada && this.subpaginaActiva === 'cuentas') {
+        this.cargarCuentasPorCobrar();
+      }
+    }, 5000);
+  }
+
+  private detenerActualizacionCuenta(): void {
+    if (this.cuentasActualizacionTimer !== null) {
+      clearInterval(this.cuentasActualizacionTimer);
+      this.cuentasActualizacionTimer = null;
+    }
   }
 
   abrirRegistroPagoCliente(cuenta: CuentaCliente): void {
@@ -1479,6 +1648,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
         next: (pedidoActualizado) => {
           this.guardandoGestion = false;
           this.pedidoSeleccionado = pedidoActualizado as PedidoDelivery;
+          this.montoRecibido = null;
           this.recargarVistaActual();
         },
         error: (error) => {
@@ -1574,8 +1744,8 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
 
     navigator.geolocation.getCurrentPosition(
       (posicion) => {
-        this.latitud = Number(posicion.coords.latitude.toFixed(7));
-        this.longitud = Number(posicion.coords.longitude.toFixed(7));
+        this.latitud = Number(posicion.coords.latitude.toFixed(8));
+        this.longitud = Number(posicion.coords.longitude.toFixed(8));
       },
       () => {
         this.mensajeError =
@@ -1640,7 +1810,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     }
     this.abrirUrlWhatsapp(
       numero,
-      `Hola, tu pedido #${this.obtenerNumeroVisualPedido(pedido)} esta en ruta.`,
+      `Hola, tu pedido #${this.obtenerNumeroVisualPedido(pedido)} esta asignado para entrega.`,
     );
   }
 
@@ -1880,7 +2050,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       return 'CANCELADO';
     }
     if (estadoId === 4) {
-      return 'EN RUTA';
+      return 'PENDIENTE';
     }
     if (estadoId === 5) {
       return 'NO ENTREGADO';
@@ -1904,7 +2074,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       return 'badge--danger';
     }
     if (estadoId === 4) {
-      return 'badge--info';
+      return 'badge--warning';
     }
     if (estadoId === 5) {
       return 'badge--danger';
@@ -1973,6 +2143,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     }
 
     return new Intl.DateTimeFormat('es-PE', {
+      timeZone: 'America/Lima',
       day: '2-digit',
       month: '2-digit',
       year: '2-digit',
@@ -2007,6 +2178,13 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       !!ultimoPago &&
       Number(ultimoPago.vuelto ?? 0) > 0 &&
       !this.estaVueltoPagado(pedido)
+    );
+  }
+
+  obtenerMontoVuelto(pedido: PedidoDelivery): number {
+    return Math.max(
+      0,
+      Number(Number(this.obtenerUltimoPago(pedido)?.vuelto ?? 0).toFixed(2)),
     );
   }
 
@@ -2095,6 +2273,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     }
 
     return new Intl.DateTimeFormat('es-PE', {
+      timeZone: 'America/Lima',
       weekday: 'long',
       day: '2-digit',
       month: '2-digit',
@@ -2268,20 +2447,17 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   private cargarStockDisponible(): void {
     this.http
       .get<
-        LoteApi[]
-      >('/api/otros-productos/lotes', { headers: this.obtenerHeaders() })
+        Array<{ producto_id: number; cantidad: number }>
+      >('/api/otros-productos/stock-disponible', { headers: this.obtenerHeaders() })
       .subscribe({
-        next: (lotes) => {
+        next: (productosConStock) => {
           const stockPorProducto = new Map<number, number>();
-          lotes
-            .filter((lote) => lote.estado === 'ABIERTO')
-            .forEach((lote) => {
-              const acumulado = stockPorProducto.get(lote.producto_id) ?? 0;
-              stockPorProducto.set(
-                lote.producto_id,
-                acumulado + Number(lote.cantidad ?? 0),
-              );
-            });
+          productosConStock.forEach((producto) => {
+            stockPorProducto.set(
+              Number(producto.producto_id),
+              Number(producto.cantidad ?? 0),
+            );
+          });
 
           this.stockDisponiblePorProducto = stockPorProducto;
         },
@@ -2470,7 +2646,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     endpoint: string,
     autocompletar: (data: Record<string, unknown>) => void,
   ): void {
-    const url = `https://apiperu.dev/api/${endpoint}?api_token=${this.token}`;
+    const url = `/api/documentos/${endpoint}`;
     this.consultaCargando = true;
 
     this.http
@@ -2478,18 +2654,19 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
         data?: Record<string, unknown>;
         success?: boolean;
         message?: string;
-      }>(url)
+      }>(url, { headers: this.obtenerHeaders() })
       .subscribe({
         next: (response) => {
           if (!response?.success || !response?.data) {
-            this.mensajeError =
+            this.mensajeCliente =
               response?.message || 'No se encontraron datos del documento.';
             return;
           }
           autocompletar(response.data);
+          this.consultaDocumento = '';
         },
         error: () => {
-          this.mensajeError =
+          this.mensajeCliente =
             'No se pudo consultar el documento en API externa.';
         },
         complete: () => {
@@ -2499,6 +2676,8 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   private autocompletarDesdeDni(data: Record<string, unknown>): void {
+    this.documentoClienteVerificado = 'DNI';
+    this.registroManualCliente = false;
     this.formularioCliente.dni = String(
       data['numero'] ?? this.consultaDocumento,
     );
@@ -2508,6 +2687,8 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   private autocompletarDesdeRuc(data: Record<string, unknown>): void {
+    this.documentoClienteVerificado = 'RUC';
+    this.registroManualCliente = false;
     this.formularioCliente.ruc = String(data['ruc'] ?? this.consultaDocumento);
     this.formularioCliente.nombreEmpresa = String(
       data['nombre_o_razon_social'] ?? '',
@@ -2522,7 +2703,7 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
       cantidad: 1,
       unidad: 'KG',
       descripcion: '',
-      precioUnitario: 0,
+      precioUnitario: null,
       productoId: null,
       grupoVenta: null,
       presentacionVenta: 'UNIDAD',
@@ -2578,7 +2759,20 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
   private fechaActualIsoLocal(): string {
     const ahora = new Date();
     const offset = ahora.getTimezoneOffset() * 60000;
-    return new Date(ahora.getTime() - offset).toISOString().slice(0, 16);
+    return new Date(ahora.getTime() - offset).toISOString().slice(0, 19);
+  }
+
+  private formatearFechaHoraLimaActual(): string {
+    return new Intl.DateTimeFormat('es-PE', {
+      timeZone: 'America/Lima',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date());
   }
 
   private programarReinicioVistaDelivery(): void {
@@ -2599,7 +2793,14 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     );
 
     this.reinicioVistaDeliveryTimer = window.setTimeout(() => {
-      this.aplicarFiltro();
+      // Al iniciar un nuevo día se limpia solamente la vista. Los pedidos
+      // históricos permanecen almacenados en la base de datos.
+      if (this.subpaginaActiva === 'delivery') {
+        this.cargarPedidos('delivery');
+        this.cargarCobrosAtrasadosDelivery();
+      } else {
+        this.aplicarFiltro();
+      }
       this.programarReinicioVistaDelivery();
     }, milisegundosRestantes);
   }
@@ -2811,11 +3012,11 @@ export class PrivadoPedidos implements OnInit, OnDestroy, AfterViewChecked {
     );
   }
 
-  pedidoDisponibleParaTomar(pedido: PedidoDelivery): boolean {
+  pedidoDisponibleParaGestion(pedido: PedidoDelivery): boolean {
     return (
       this.usuarioEsDelivery() &&
-      !pedido.delivery_usuario_id &&
-      pedido.estado_id === 1
+      (this.pedidoTomadoPorMi(pedido) || !pedido.delivery_usuario_id) &&
+      (pedido.estado_id === 1 || pedido.estado_id === 4)
     );
   }
 }

@@ -1,0 +1,7 @@
+/.agents/
+/.codex/
+/skills-lock.json
+
+# Contenido generado o subido por los usuarios del sistema.
+/pollo-fresco/public/assets/images/logo/*
+/pollo-fresco/public/assets/images/pagina-publica/slider/*.webp
